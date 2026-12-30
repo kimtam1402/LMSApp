@@ -1,0 +1,225 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/bloc/course/course_bloc.dart';
+import 'package:flutter_application_1/bloc/course/course_event.dart';
+import 'package:flutter_application_1/bloc/course/course_state.dart';
+import 'package:flutter_application_1/core/theme/app_colors.dart';
+import 'package:flutter_application_1/repositories/enrollment_repository.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/action_buttons.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/course_detail_app_bar.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/course_info_card.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/lessons_list.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/reviews_section.dart';
+import 'package:flutter_application_1/routes/app_routes.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:get/get.dart';
+
+class CourseDetailScreen extends StatefulWidget {
+  final String courseId;
+
+  const CourseDetailScreen({super.key, required this.courseId});
+
+  @override
+  State<CourseDetailScreen> createState() => _CourseDetailScreenState();
+}
+
+class _CourseDetailScreenState extends State<CourseDetailScreen> {
+  // Đã sửa: chuyển Repository vào State
+  final EnrollmentRepository _enrollmentRepository = EnrollmentRepository();
+
+  bool _isUnlocked = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    context.read<CourseBloc>().add(LoadCourseDetail(widget.courseId));
+
+    _checkEnrollment();
+  }
+
+  Future<void> _checkEnrollment() async {
+    try {
+      final unlocked = await _enrollmentRepository.isEnrolled(widget.courseId);
+
+      if (!mounted) return;
+
+      setState(() {
+        _isUnlocked = unlocked;
+      });
+    } catch (e) {
+      debugPrint('Error checking enrollment: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lastLesson = Get.parameters['lastLesson'];
+
+    return BlocBuilder<CourseBloc, CourseState>(
+      builder: (context, state) {
+        if (state is CourseLoading) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (state is CourseError) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: Center(child: Text(state.message)),
+          );
+        }
+
+        if (state is CourseDetailLoaded) {
+          final course = state.course;
+
+          // if coming from in-progress, scroll to last lesson
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (lastLesson != null) {
+              // implement scroll to last lesson logic here
+            }
+          });
+
+          return Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                CourseDetailAppBar(imageUrl: course.imageUrl),
+
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          course.title,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+
+                        const SizedBox(height: 8),
+
+                        Row(
+                          children: [
+                            const Icon(Icons.star, color: Colors.amber),
+                            const SizedBox(width: 4),
+
+                            Text(
+                              course.rating.toString(),
+                              style: theme.textTheme.bodyMedium,
+                            ),
+
+                            const SizedBox(width: 4),
+
+                            Text(
+                              '(${course.reviewCount} reviews)',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.secondary,
+                              ),
+                            ),
+
+                            const Spacer(),
+
+                            Text(
+                              '\$${course.price}',
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        Text(
+                          course.description,
+                          style: theme.textTheme.bodyLarge,
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        CourseInfoCard(course: course),
+
+                        const SizedBox(height: 24),
+
+                        Text(
+                          'Course Content',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        LessonsList(
+                          courseId: widget.courseId,
+                          isUnlocked: _isUnlocked,
+                          onLessonComplete: () {
+                            setState(() {});
+                          },
+                        ),
+
+                        const SizedBox(height: 24),
+
+                        ReviewsSection(courseId: widget.courseId),
+
+                        const SizedBox(height: 16),
+
+                        ActionButtons(course: course, isUnlocked: _isUnlocked),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            bottomNavigationBar: course.isPremium && !_isUnlocked
+                ? Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: theme.scaffoldBackgroundColor,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.1),
+                          blurRadius: 10,
+                          offset: const Offset(0, -5),
+                        ),
+                      ],
+                    ),
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        await Get.toNamed(
+                          AppRoutes.payment,
+                          arguments: {
+                            'courseId': widget.courseId,
+                            'courseName': course.title,
+                            'price': course.price,
+                          },
+                        );
+
+                        if (!mounted) return;
+
+                        // Kiểm tra lại sau khi thanh toán
+                        await _checkEnrollment();
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.all(16),
+                      ),
+                      child: Text('Buy Now for \$${course.price}'),
+                    ),
+                  )
+                : null,
+          );
+        }
+
+        return const Scaffold(
+          body: Center(child: Text('Something went wrong')),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,373 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/bloc/course/course_bloc.dart';
+import 'package:flutter_application_1/bloc/course/course_event.dart';
+import 'package:flutter_application_1/core/theme/app_colors.dart';
+import 'package:flutter_application_1/models/review.dart';
+import 'package:flutter_application_1/repositories/review_respository.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/review_dialog.dart';
+import 'package:flutter_application_1/view/course/course_detail/widgets/shimmer_review_tile.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:get/get_core/src/get_main.dart';
+import 'package:get/get_navigation/src/extension_navigation.dart';
+import 'package:get/get_navigation/src/root/parse_route.dart';
+import 'package:http/http.dart';
+
+class ReviewsSection extends StatefulWidget {
+  final String courseId;
+  const ReviewsSection({super.key, required this.courseId});
+
+  @override
+  State<ReviewsSection> createState() => _ReviewsSectionState();
+}
+
+class _ReviewsSectionState extends State<ReviewsSection> {
+  final ReviewRepository _reviewRepository = ReviewRepository();
+  List<Review> _reviews = [];
+  bool _isLoading = true;
+  final _auth = FirebaseAuth.instance;
+
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReviews();
+  }
+
+  Future<void> _loadReviews() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final reviews = await _reviewRepository.getCourseReviews(widget.courseId);
+      if (!mounted) return;
+      setState(() {
+        _reviews = reviews;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Failed to load reviews';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _showReviewDialog([Review? existingReview]) async {
+    final result = await Get.dialog<Map<String, dynamic>>(
+      ReviewDialog(
+        courseId: widget.courseId,
+
+        key: UniqueKey(), // force new instance
+
+        existingReview: existingReview,
+      ),
+      barrierDismissible: false,
+    );
+    if (result != null) {
+      await _handleReviewAction(result);
+    }
+  }
+
+  Future<void> _handleReviewAction(Map<String, dynamic> result) async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) {
+      Get.snackbar(
+        'Error',
+        'Please sign in to review',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+
+      return;
+    }
+    setState(() => _isLoading = true);
+    try {
+      final action = result['action'] as String;
+      // check if user has already reviewed
+      final existingReview = _reviews.firstWhereOrNull(
+        (review) => review.userId == currentUser.uid,
+      );
+
+      switch (action) {
+        case 'add':
+          if (existingReview != null) {
+            Get.snackbar(
+              'Error',
+              'You have already reviewed this course',
+              backgroundColor: Colors.red,
+              colorText: Colors.white,
+            );
+            setState(() => _isLoading = false);
+            return;
+          }
+          final rating = (result['rating'] as num).toDouble();
+          final comment = result['review'] as String;
+          final newReview = Review(
+            id: '',
+            courseId: widget.courseId,
+            userId: currentUser.uid,
+            userName: currentUser.displayName ?? 'Anonymous',
+            rating: rating,
+            comment: comment,
+            createdAt: DateTime.now(),
+          );
+
+          await _reviewRepository.addReview(newReview);
+          break;
+
+        case 'update':
+          if (existingReview != null) {
+            final rating = (result['rating'] as num).toDouble();
+            final comment = result['review'] as String;
+            final updateReview = Review(
+              id: existingReview.id,
+              courseId: widget.courseId,
+              userId: currentUser.uid,
+              userName: currentUser.displayName ?? 'Anonymous',
+              rating: rating,
+              comment: comment,
+              createdAt: DateTime.now(),
+            );
+
+            await _reviewRepository.updateReview(updateReview);
+          }
+          break;
+        case 'delete':
+          if (existingReview != null) {
+            await _reviewRepository.deleteReview(existingReview.id);
+          }
+
+          break;
+      }
+      await _loadReviews();
+
+      context.read<CourseBloc>().add(RefreshCourseDetail(widget.courseId));
+      Get.snackbar(
+        'Success',
+        _getSuccessMessage(action),
+        backgroundColor: AppColors.primary,
+        colorText: Colors.white,
+      );
+    } catch (e) {
+      setState(() => _isLoading = false);
+      Get.snackbar(
+        'Error',
+        'Failed to ${result['action']} review',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+    }
+  }
+
+  String _getSuccessMessage(String action) {
+    switch (action) {
+      case 'add':
+        return 'Thank you for your review';
+      case 'update':
+        return 'Your review has been updated!';
+      case 'delete':
+        return 'Your review has been deleted';
+      default:
+        return 'Action completed successfully!';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currentUser = _auth.currentUser;
+    final userReview = currentUser != null
+        ? _reviews.firstWhereOrNull(
+            (review) => review.userId == currentUser.uid,
+          )
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Reviews',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _isLoading
+                  ? null
+                  : () => _showReviewDialog(userReview),
+              label: Text(
+                userReview != null ? 'Edit Review' : 'Write a Review',
+              ),
+              icon: const Icon(Icons.rate_review),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (_isLoading)
+          Column(
+            children: List.generate(
+              3,
+
+              (context) => const ShimmerReviewTile(),
+            ), // List.generate
+          ) // Column
+        else if (_error != null)
+          Center(
+            child: Column(
+              children: [
+                const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                const SizedBox(height: 16),
+                Text(_error!, style: theme.textTheme.bodyLarge),
+                TextButton(onPressed: _loadReviews, child: const Text('Retry')),
+              ],
+            ), // Column
+          ) // Center
+        else if (_reviews.isEmpty)
+          Center(
+            child: Column(
+              children: [
+                Icon(
+                  Icons.reviews_outlined,
+                  size: 48,
+                  color: AppColors.secondary.withOpacity(0.5),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'No reviews yet',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: AppColors.secondary,
+                  ),
+                ), // Text
+                const SizedBox(height: 8),
+                Text(
+                  'Be the first to review this course',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: AppColors.secondary.withOpacity(0.87),
+                  ),
+                ),
+              ], // Icon
+            ),
+          )
+        else
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _reviews.length,
+            itemBuilder: (context, index) {
+              final review = _reviews[index];
+              return _buildReviewTile(
+                context,
+                review: review,
+                isCurrentUserReview: currentUser?.uid == review.userId,
+              );
+            },
+          ), // ListView.builder
+      ],
+    );
+  }
+
+  String _formatDate(DateTime date) {
+    final now = DateTime.now();
+    final differece = now.difference(date);
+
+    if (differece.inDays == 0) {
+      if (differece.inHours == 0) {
+        return '${differece.inMinutes} minutes ago';
+      }
+      return '${differece.inHours} hours ago';
+    } else if (differece.inDays < 7) {
+      return '${differece.inDays} days ago';
+    } else {
+      return '${date.day}/${date.month}/${date.year}';
+    }
+  }
+
+  Widget _buildReviewTile(
+    BuildContext context, {
+    required Review review,
+    required bool isCurrentUserReview,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.accent,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withOpacity(0.1),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: AppColors.primary,
+                child: Text(
+                  review.userName[0],
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      review.userName,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        ...List.generate(5, (index) {
+                          return Icon(
+                            index < review.rating
+                                ? Icons.star
+                                : Icons.star_border,
+                            size: 16,
+                            color: AppColors.primary,
+                          );
+                        }),
+                        const SizedBox(width: 8),
+                        Text(
+                          _formatDate(review.createdAt),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppColors.secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    // Text
+                  ],
+                ),
+              ),
+              if (isCurrentUserReview)
+                IconButton(
+                  onPressed: () => _showReviewDialog(review),
+                  icon: const Icon(Icons.more_vert),
+                ),
+            ],
+          ),
+          Text(review.comment, style: theme.textTheme.bodyMedium),
+        ],
+      ),
+    );
+  }
+}

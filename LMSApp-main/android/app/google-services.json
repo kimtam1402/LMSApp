@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "132291612541",
+    "project_id": "e-learning-b3eb2",
+    "storage_bucket": "e-learning-b3eb2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:132291612541:android:affe226dddae46bd2ac614",
+        "android_client_info": {
+          "package_name": "com.example.flutter_application_1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDcMGxCWP005ZrWjeZ1tHdYbBiDk_VJytc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
